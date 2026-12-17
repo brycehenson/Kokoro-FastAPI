@@ -10,7 +10,7 @@ Read [AGENTS.md](../../../AGENTS.md) and [CONTRIBUTING.md](../../../CONTRIBUTING
 ## Where things live
 
 - `api/src/routers/openai_compatible.py` - main API surface (`/v1/audio/speech`, `/v1/audio/voices`, `/v1/models`). Captioned speech is `/dev/captioned_speech` in `development.py`. Changes here affect every OpenAI-client consumer, so keep request/response shapes backward compatible.
-- `api/src/routers/debug.py` - introspection endpoints, opt-in (`enable_debug_endpoints`). `development.py` is on by default except `/dev/model`, `/dev/unload`, `/dev/reload` behind `allow_dev_unload`, and `/dev/dialogue` behind `enable_voice_tags`.
+- `api/src/routers/debug.py` - introspection endpoints, opt-in (`enable_debug_endpoints`). `development.py` is on by default except `/dev/model`, `/dev/unload`, `/dev/warm`, `/dev/reload` behind `allow_dev_unload`, and `/dev/dialogue` behind `enable_voice_tags`.
 - `api/src/routers/ssml.py` - `/dev/ssml`, behind `enable_ssml`. `tune.py` - `/dev/tune`, opt-in (`enable_inno_tuner`). `web_player.py` serves `/web`.
 - `api/src/services/tts_service.py` - orchestration between text processing, inference, and audio encoding.
 - `api/src/services/streaming_audio_writer.py` - per-format encode/finalize. Historically fragile at chunk boundaries and finalize time (WAV trailer click, OGG final-page loss), so test full stream + finalize output, not just single chunks.
