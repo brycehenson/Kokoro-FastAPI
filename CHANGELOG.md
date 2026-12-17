@@ -7,6 +7,7 @@ Per-PR attribution and contributor credits are published automatically on the co
 ## [Unreleased]
 ### Added
 - `MODEL_UNLOAD_STRATEGY=move_to_cpu` retains idle model weights in system RAM and restores them automatically before inference. Lifecycle status reports CPU residency; `POST /dev/warm` restores or loads weights without generating audio.
+- Container processes appear as `kokoro-tts` in process monitors. Set `PROCESS_TITLE` to customize the label.
 - Brazilian Portuguese text normalization for numbers, common currencies, times, and units (#392, #598)
 
 ### Fixed
