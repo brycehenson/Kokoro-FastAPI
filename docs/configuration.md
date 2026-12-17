@@ -73,7 +73,7 @@ env_file:
 
 `environment:` beats `env_file`. `PYTHONPATH`, `DOWNLOAD_MODEL`, `API_LOG_LEVEL`, and `USE_GPU` (GPU/ROCm) are pinned there, so setting those in `.env` does nothing. Edit the compose file instead.
 
-Names are the field names from `api/src/core/config.py`, uppercased. Unrecognized keys in `.env` are ignored. Three rows below are process-only: read outside the settings object, so they work as env vars but not from `.env`.
+Names are the field names from `api/src/core/config.py`, uppercased. Unrecognized keys in `.env` are ignored. Rows marked process-only are read outside the settings object, so they work as env vars but not from `.env`.
 
 ## Reference
 
@@ -83,6 +83,7 @@ Names are the field names from `api/src/core/config.py`, uppercased. Unrecognize
 |---|---|---|
 | `HOST` | `0.0.0.0` | Bind address, `::` for IPv6-only or dual-stack |
 | `PORT` | `8880` | Bind port |
+| `PROCESS_TITLE` | `kokoro-tts` | Container process label shown by `nvitop`, `htop`, and `ps` (process-only). Set in the container environment; the entrypoint preserves `/proc/PID/environ` with `SPT_NOENV=1`. Titles longer than the original command line may be truncated. |
 | `API_TITLE` | `Kokoro TTS API` | OpenAPI title |
 | `API_DESCRIPTION` | `API for text-to-speech generation using Kokoro` | OpenAPI description |
 | `API_VERSION` | from `VERSION` | OpenAPI version string |

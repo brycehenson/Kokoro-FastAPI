@@ -6,6 +6,7 @@ Per-PR attribution and contributor credits are published automatically on the co
 
 ## [Unreleased]
 ### Added
+- Container processes appear as `kokoro-tts` in process monitors. Set `PROCESS_TITLE` to customize the label.
 - Brazilian Portuguese text normalization for numbers, common currencies, times, and units (#392, #598)
 
 ### Fixed
