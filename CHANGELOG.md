@@ -6,9 +6,11 @@ Per-PR attribution and contributor credits are published automatically on the co
 
 ## [Unreleased]
 ### Added
+- `MODEL_UNLOAD_STRATEGY=move_to_cpu` retains idle model weights in system RAM and restores them automatically before inference. Lifecycle status reports CPU residency; `POST /dev/warm` restores or loads weights without generating audio.
 - Brazilian Portuguese text normalization for numbers, common currencies, times, and units (#392, #598)
 
 ### Fixed
+- Model unload collects cyclic Python references before releasing the CUDA allocator cache.
 - A URL that starts with `HTTPS://` or `Https://` is read as "https", not "http"
 - SSML `<voice>` names with characters outside valid voice names are ignored instead of emitting extra control tags
 - `GAP_TRIM_MS=0` turns the base chunk trim off. It used to slice every chunk to nothing, so all audio came back silent
