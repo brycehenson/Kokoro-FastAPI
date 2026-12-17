@@ -36,6 +36,27 @@ _CONTENT_TYPES = {
 }
 
 
+_API_DIR = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
+
+
+def models_dir() -> str:
+    return os.path.join(_API_DIR, settings.model_dir)
+
+
+def voices_dir() -> str:
+    return os.path.join(_API_DIR, settings.voices_dir)
+
+
+def _resolve_within(search_path: str, filename: str) -> Optional[str]:
+    root = os.path.realpath(search_path)
+    prefix = root if root.endswith(os.sep) else root + os.sep
+    candidate = os.path.normpath(os.path.join(root, filename))
+    if not candidate.startswith(prefix):
+        logger.warning(f"Rejected path outside {root}: {filename}")
+        return None
+    return os.path.realpath(candidate)
+
+
 async def _find_file(
     filename: str,
     search_paths: List[str],
@@ -55,14 +76,8 @@ async def _find_file(
         FileNotFoundError: If no readable file is found inside a search path
     """
     for path in search_paths:
-        root = os.path.realpath(path)
-        prefix = root if root.endswith(os.sep) else root + os.sep
-        candidate = os.path.normpath(os.path.join(root, filename))
-        if not candidate.startswith(prefix):
-            logger.warning(f"Rejected path outside {root}: {filename}")
-            continue
-        full_path = os.path.realpath(candidate)
-        if await aiofiles.os.path.isfile(full_path):
+        full_path = _resolve_within(path, filename)
+        if full_path and await aiofiles.os.path.isfile(full_path):
             if filter_fn is None or filter_fn(full_path):
                 return full_path
 
@@ -112,13 +127,7 @@ async def get_model_path(model_name: str) -> str:
     Raises:
         FileNotFoundError: If model not found
     """
-    # Get api directory path (two levels up from core)
-    api_dir = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-
-    # Construct model directory path relative to api directory
-    model_dir = os.path.join(api_dir, settings.model_dir)
-
-    # Ensure model directory exists
+    model_dir = models_dir()
     os.makedirs(model_dir, exist_ok=True)
 
     # Search in model directory
@@ -140,13 +149,7 @@ async def get_voice_path(voice_name: str) -> str:
     Raises:
         FileNotFoundError: If voice not found
     """
-    # Get api directory path
-    api_dir = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-
-    # Construct voice directory path relative to api directory
-    voice_dir = os.path.join(api_dir, settings.voices_dir)
-
-    # Ensure voice directory exists
+    voice_dir = voices_dir()
     os.makedirs(voice_dir, exist_ok=True)
 
     voice_file = f"{voice_name}.pt"
@@ -164,13 +167,7 @@ async def list_voices() -> List[str]:
     Returns:
         List of voice names (without .pt extension)
     """
-    # Get api directory path
-    api_dir = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-
-    # Construct voice directory path relative to api directory
-    voice_dir = os.path.join(api_dir, settings.voices_dir)
-
-    # Ensure voice directory exists
+    voice_dir = voices_dir()
     os.makedirs(voice_dir, exist_ok=True)
 
     # Search in voice directory

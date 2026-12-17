@@ -15,6 +15,10 @@ from .base import BaseModelBackend
 from .kokoro_v1 import KokoroV1
 
 
+class ModelBusyError(RuntimeError):
+    """Unload or reload asked for while requests are generating."""
+
+
 class ModelManager:
     """Manages Kokoro V1 model loading and inference."""
 
@@ -92,7 +96,7 @@ class ModelManager:
             logger.info(f"Warmup completed in {ms}ms")
 
             return self._device, "kokoro_v1", len(voices)
-        except FileNotFoundError as e:
+        except FileNotFoundError:
             logger.error("""
 Model files not found! You need to download the Kokoro V1 model:
 
@@ -108,15 +112,42 @@ Model files not found! You need to download the Kokoro V1 model:
 
     async def ensure_backend(self) -> None:
         """Reload the backend if it was unloaded."""
+        # always take the lock: _backend is set before its model finishes loading
         async with self._lock:
             if not self._backend:
                 self._cancel_idle_unload_timer()
-                await self.initialize()
-                await self.load_model(self._config.pytorch_kokoro_v1_file)
+                await self._load_backend_locked()
             elif self._backend_is_cpu_cached():
                 logger.info("Restoring CPU-cached model before inference")
                 self._backend.restore_to_device()
                 self._last_used_at = time.monotonic()
+
+    async def _load_backend_locked(self) -> None:
+        """Load a backend under the lifecycle lock, discarding failed state.
+
+        Example:
+            await self._load_backend_locked()
+        """
+        try:
+            await self.initialize()
+            await self.load_model(self._config.pytorch_kokoro_v1_file)
+        except BaseException:
+            self._backend = None
+            raise
+
+    def _refuse_while_generating_locked(self) -> None:
+        """Reject destructive lifecycle operations while inference is active.
+
+        Raises:
+            ModelBusyError: A request is still generating audio.
+
+        Example:
+            self._refuse_while_generating_locked()
+        """
+        if self._active_requests > 0:
+            raise ModelBusyError(
+                f"{self._active_requests} request(s) are generating; try again when they finish"
+            )
 
     def get_backend(self) -> BaseModelBackend:
         """Get initialized backend.
@@ -409,6 +440,7 @@ Model files not found! You need to download the Kokoro V1 model:
         """Release model from GPU memory. Reloads automatically on next request."""
         logger.info("Manual model unload requested")
         async with self._lock:
+            self._refuse_while_generating_locked()
             self._cancel_idle_unload_timer()
             self._unload_backend_locked()
         if torch.cuda.is_available():
@@ -419,10 +451,10 @@ Model files not found! You need to download the Kokoro V1 model:
         """Reload the model immediately."""
         logger.info("Manual model reload requested")
         async with self._lock:
+            self._refuse_while_generating_locked()
             self._cancel_idle_unload_timer()
             self._destroy_backend_locked()
-            await self.initialize()
-            await self.load_model(self._config.pytorch_kokoro_v1_file)
+            await self._load_backend_locked()
             self._schedule_idle_unload_timer_locked()
         logger.info("Manual model reload completed")
 

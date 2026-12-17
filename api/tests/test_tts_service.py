@@ -1,14 +1,18 @@
-import os
+import io
+import struct
+import wave
 from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import av
 import numpy as np
 import pytest
 import torch
 
 from api.src.inference.base import AudioChunk
 from api.src.inference.kokoro_v1 import KokoroV1
+from api.src.services.streaming_audio_writer import StreamingAudioWriter, set_wav_sizes
 from api.src.services.tts_service import TTSService
 from api.src.structures.schemas import WordTimestamp
 
@@ -130,11 +134,60 @@ async def test_get_voice_path_combined():
         service = await TTSService.create()
         name, path = await service.get_voices_path("voice1+voice2")
         assert name == "voice1+voice2"
-        # Verify the path points to a temporary file with expected format
-        assert Path(path).parent == Path("/tmp")
-        assert "voice1+voice2" in Path(path).name
+        # Named by digest under a dedicated dir, never by the expression itself
+        assert Path(path).parent == Path("/tmp/kokoro_voice_mixes")
+        assert "voice1" not in Path(path).name
         assert path.endswith(".pt")
         mock_save.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_voice_mixes_stay_in_mix_dir_and_are_pruned(tmp_path, monkeypatch):
+    """A path-like expression can't pick the write location, and distinct mixes don't pile up."""
+    monkeypatch.setattr("api.src.services.tts_service.VOICE_CACHE_SIZE", 3)
+    voice_manager = AsyncMock()
+    voice_manager.get_voice_path.return_value = "/path/to/voice.pt"
+
+    with (
+        patch(
+            "api.src.services.tts_service.get_model_manager", return_value=AsyncMock()
+        ),
+        patch(
+            "api.src.services.tts_service.get_voice_manager", return_value=voice_manager
+        ),
+        patch("torch.load", return_value=torch.ones(10)),
+        patch("tempfile.gettempdir", return_value=str(tmp_path)),
+    ):
+        service = await TTSService.create()
+        _, path = await service.get_voices_path(f"{tmp_path}/escape/af_a+af_b")
+        assert Path(path).parent == tmp_path / "kokoro_voice_mixes"
+        for weight in range(1, 6):
+            await service.get_voices_path(f"af_a({weight})+af_b")
+
+    assert not (tmp_path / "escape").exists()
+    assert len(list((tmp_path / "kokoro_voice_mixes").iterdir())) == 3
+
+
+@pytest.mark.asyncio
+async def test_voice_mix_survives_prune_race(tmp_path):
+    voice_manager = AsyncMock()
+    voice_manager.get_voice_path.return_value = "/path/to/voice.pt"
+
+    with (
+        patch(
+            "api.src.services.tts_service.get_model_manager", return_value=AsyncMock()
+        ),
+        patch(
+            "api.src.services.tts_service.get_voice_manager", return_value=voice_manager
+        ),
+        patch("torch.load", return_value=torch.ones(10)),
+        patch("tempfile.gettempdir", return_value=str(tmp_path)),
+        patch("os.scandir", side_effect=FileNotFoundError),
+    ):
+        service = await TTSService.create()
+        _, path = await service.get_voices_path("af_a+af_b")
+
+    assert Path(path).exists()
 
 
 @pytest.mark.asyncio
@@ -457,6 +510,27 @@ async def test_timings_collect_chunks_and_pauses():
 
 
 @pytest.mark.asyncio
+async def test_leading_pause_tag_streams_a_gap():
+    """A pause tag before any text is a gap, not a crash (issue #355)."""
+    service = await _stubbed_service()
+
+    timings = []
+    async for _ in service.generate_audio_stream(
+        "[pause:1s] Hello.",
+        "af_heart",
+        MagicMock(),
+        output_format=None,
+        timings=timings,
+    ):
+        pass
+
+    assert [(t["text"].strip(), t["start"], t["end"]) for t in timings] == [
+        ("", 0.0, 1.0),
+        ("Hello.", 1.0, 1.1),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_timings_carry_speaker_when_tags_allowed():
     """Chunk entries name their voice with the opt in, and never without it."""
     service = await _stubbed_service()
@@ -542,6 +616,39 @@ async def test_generate_audio_joins_encoded_chunks():
 
 
 @pytest.mark.asyncio
+async def test_generate_audio_wav_header_carries_real_sizes():
+    """Non-streamed WAV is complete, so its sizes must not keep the streaming placeholder (#586)."""
+    service = await _stubbed_service()
+    audio = (np.sin(np.linspace(0, 200, 4800)) * 20000).astype(np.int16)
+    writer = StreamingAudioWriter("wav", sample_rate=24000)
+
+    async def fake_stream(*args, **kwargs):
+        empty = np.array([], dtype=np.int16)
+        yield AudioChunk(empty, output=writer.write_chunk(audio))
+        yield AudioChunk(empty, output=writer.write_chunk(audio))
+        yield AudioChunk(empty, output=writer.write_chunk(finalize=True))
+
+    service.generate_audio_stream = fake_stream
+
+    result = await service.generate_audio("hi", "af_heart", writer, output_format="wav")
+
+    assert struct.unpack("<I", result.output[4:8])[0] == len(result.output) - 8
+    with wave.open(io.BytesIO(result.output)) as wav:
+        assert wav.getnframes() == 2 * len(audio)
+
+
+def test_set_wav_sizes_keeps_placeholder_past_4_gib():
+    """Sizes past 4 GiB do not fit the header, so the WAV is returned unchanged."""
+
+    class Huge(bytes):
+        def __len__(self):
+            return 0x1_0000_0000
+
+    data = Huge(b"RIFF\xff\xff\xff\xffWAVE")
+    assert set_wav_sizes(data) is data
+
+
+@pytest.mark.asyncio
 async def test_pause_budget_survives_voice_tag_segmentation():
     """Per-segment splitting must not reset the request's pause budget."""
     service = await _stubbed_service()
@@ -562,10 +669,160 @@ async def test_generate_audio_with_nothing_speakable_raises():
     """Tags-only input is a ValueError the routers map to a 400, not an IndexError"""
     service = await _stubbed_service()
 
-    with pytest.raises(ValueError, match="no speakable text"):
+    with (
+        patch("api.src.services.tts_service.settings.unspoken_input_pause_s", 0),
+        pytest.raises(ValueError, match="no speakable text"),
+    ):
         await service.generate_audio(
             "[voice:af_bella] [voice:bm_george]",
             "af_heart",
             MagicMock(),
             allow_voice_tags=True,
         )
+
+
+@pytest.mark.asyncio
+async def test_unspoken_input_streams_silence_and_finalizes():
+    """Nothing to say yields a short silence and still finalizes (#579)"""
+    service = await _stubbed_service()
+    finalized = []
+    original = service._process_chunk
+
+    def capture(*args, **kwargs):
+        finalized.append(kwargs.get("is_last"))
+        return original(*args, **kwargs)
+
+    service._process_chunk = capture
+
+    with patch("api.src.services.tts_service.settings.unspoken_input_pause_s", 0.3):
+        chunks = [
+            chunk
+            async for chunk in service.generate_audio_stream(
+                "[voice:af_bella] [voice:bm_george]",
+                "af_heart",
+                MagicMock(),
+                output_format=None,
+                allow_voice_tags=True,
+            )
+        ]
+
+    assert sum(len(chunk.audio) for chunk in chunks) == 7200
+    assert finalized == [True]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("output_format", ["mp3", "wav"])
+async def test_unspoken_input_encodes_silence(output_format):
+    service = await _stubbed_service()
+    del service._process_chunk
+    writer = StreamingAudioWriter(output_format, 24000)
+
+    with patch("api.src.services.tts_service.settings.unspoken_input_pause_s", 0.3):
+        chunks = [
+            chunk
+            async for chunk in service.generate_audio_stream(
+                "[voice:af_bella] [voice:bm_george]",
+                "af_heart",
+                writer,
+                output_format=output_format,
+                allow_voice_tags=True,
+            )
+        ]
+    writer.close()
+
+    encoded = b"".join(chunk.output for chunk in chunks if chunk.output)
+    with av.open(io.BytesIO(encoded)) as container:
+        samples = sum(frame.samples for frame in container.decode(audio=0))
+    assert samples / 24000 == pytest.approx(0.3, abs=0.1)
+
+
+@pytest.mark.asyncio
+async def test_text_that_yields_no_audio_gets_silence():
+    service = await _stubbed_service()
+
+    async def no_audio(*args, **kwargs):
+        return
+        yield
+
+    service._process_chunk = no_audio
+
+    with patch("api.src.services.tts_service.settings.unspoken_input_pause_s", 0.3):
+        chunks = [
+            chunk
+            async for chunk in service.generate_audio_stream(
+                "Hello there.", "af_heart", MagicMock(), output_format=None
+            )
+        ]
+
+    assert sum(len(chunk.audio) for chunk in chunks) == 7200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text,pause_s,expected_lengths",
+    [
+        ("Hello there.", 0.3, [2400]),
+        ("[voice:af_bella] [voice:bm_george]", 0, []),
+    ],
+)
+async def test_no_silence_after_speech_or_when_disabled(
+    text, pause_s, expected_lengths
+):
+    service = await _stubbed_service()
+
+    with patch("api.src.services.tts_service.settings.unspoken_input_pause_s", pause_s):
+        chunks = [
+            chunk
+            async for chunk in service.generate_audio_stream(
+                text,
+                "af_heart",
+                MagicMock(),
+                output_format=None,
+                allow_voice_tags=True,
+            )
+        ]
+
+    assert [len(chunk.audio) for chunk in chunks] == expected_lengths
+
+
+@pytest.mark.asyncio
+async def test_unspoken_input_stays_empty_without_silence():
+    """Websocket contexts opt out, so markup lines don't pause a reply mid-stream"""
+    service = await _stubbed_service()
+
+    with patch("api.src.services.tts_service.settings.unspoken_input_pause_s", 0.3):
+        chunks = [
+            chunk
+            async for chunk in service.generate_audio_stream(
+                "[voice:af_bella] [voice:bm_george]",
+                "af_heart",
+                MagicMock(),
+                output_format=None,
+                allow_voice_tags=True,
+                silence_unspoken=False,
+            )
+        ]
+
+    assert chunks == []
+
+
+@pytest.mark.asyncio
+async def test_failed_chunk_raises_instead_of_dropping_speech():
+    """A chunk that fails to generate must fail the request, not vanish from a 200."""
+    model_manager = AsyncMock()
+    model_manager.get_backend = MagicMock()
+    model_manager.generate.side_effect = RuntimeError("model failed")
+    with (
+        patch("api.src.services.tts_service.get_model_manager") as mock_get_model,
+        patch("api.src.services.tts_service.get_voice_manager") as mock_get_voice,
+    ):
+        mock_get_model.return_value = model_manager
+        mock_get_voice.return_value = AsyncMock()
+        service = await TTSService.create()
+    service.get_voices_path = AsyncMock(return_value=("af_heart", "/p/af_heart.pt"))
+
+    with pytest.raises(RuntimeError, match="model failed"):
+        async for _ in service.generate_audio_stream(
+            "Hello there.", "af_heart", MagicMock(), output_format=None
+        ):
+            pass

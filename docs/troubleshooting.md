@@ -15,19 +15,11 @@ If neither is reaching the service, check that it's running on the expected port
 
 ## Missing models
 
-The prebuilt images have the model baked in, so this only comes up when running from source.
+The prebuilt images have the model baked in, so this should only come up when running from source. Run the following to download them to your machine. It pulls `kokoro-v1_0.pth` and `config.json`, exiting early if valid copies are already in place. (Note: the `.sh` script is deprecated and removed as of v0.10.0)
 
 ```bash
 python docker/scripts/download_model.py --output api/src/models/v1_0
 ```
-
-Or the bash version, which finds the project root and output path on its own:
-
-```bash
-./docker/scripts/download_model.sh
-```
-
-Both pull `kokoro-v1_0.pth` and `config.json`, and exit early if valid copies are already in place.
 
 ## Linux GPU Permissions
 
@@ -112,7 +104,11 @@ hipBLASLt does not cover every architecture. Falling back to hipBLAS is slower o
 
 ### First request is slow
 
-MIOpen searches for a kernel per unique tensor shape, which costs 5-60s a shape. The image ships `MIOPEN_FIND_MODE=2` and prebaked kernel databases, but only for the architectures listed in `docker/rocm/kdb_install.sh` (CDNA plus gfx1030). RDNA 3 has no prebaked database, so the search runs on first use.
+MIOpen compiles a kernel per unique tensor shape, which costs 5-60s a shape. Kokoro's decoder length is derived from predicted durations, so it changes with the input text and most requests hit a shape that has never been seen.
+
+Because of that, MIOpen is **disabled by default on ROCm**; PyTorch's shape-independent kernels are used instead. Measured on gfx1100 / ROCm 7.2, six novel texts: 2433ms per generation with MIOpen, 268ms without. If first requests are still slow, check the startup log for `MIOpen disabled`.
+
+To go back to MIOpen, set `ENABLE_MIOPEN=true`. The image ships `MIOPEN_FIND_MODE=2` and prebaked kernel databases, but only for the architectures listed in `docker/rocm/kdb_install.sh` (CDNA plus gfx1030). RDNA 3 has no prebaked database, so the search runs on first use.
 
 To pre-populate the on-disk cache, which `docker/rocm/docker-compose.yml` persists in named volumes:
 
@@ -123,13 +119,15 @@ docker compose run --rm \
   kokoro-tts python docker/rocm/warmup_miopen.py
 ```
 
-This sweeps every phoneme length up to 340 and takes hours (~2 on Strix Halo). Run it once per ROCm or PyTorch upgrade. Then start normally: the default `MIOPEN_FIND_MODE=2` reuses the cache. `docker compose down -v` clears it.
+This sweeps every phoneme length up to 340 and takes hours (~2 on Strix Halo). Run it once per ROCm or PyTorch upgrade. Then start with `ENABLE_MIOPEN=true` and the default `MIOPEN_FIND_MODE=2`, which reuses the cache. `docker compose down -v` clears it.
+
+Note the sweep covers phoneme counts, and shape is not a function of phoneme count: on gfx1100, 20 random texts of the same word count produced 20 distinct output lengths. It therefore cannot cover every shape.
 
 Generating audio for a few paragraphs of varied length under the same overrides is the cheaper, partial version.
 
 ## Missing words & timestamps
 
-The API normalizes input text, which can incorrectly remove or change some phrases. Disable it with `"normalization_options":{"normalize": false}` in the request json:
+The API normalizes input text, which can incorrectly remove or change some phrases. Disable it with `"normalization_options":{"normalize": false}` in the request json, or control aspects via the full field list in [Text normalization](configuration.md#text-normalization):
 ```python
 import requests
 

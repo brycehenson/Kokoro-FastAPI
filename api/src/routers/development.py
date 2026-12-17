@@ -1,28 +1,24 @@
 import base64
-import os
-import re
-from pathlib import Path
-from typing import AsyncGenerator, List, Tuple, Union
 
-import torch
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 from kokoro import KPipeline
 from loguru import logger
 
 from ..core.config import settings
+from ..inference.model_manager import ModelBusyError
 from ..services.audio import AudioNormalizer
 from ..services.streaming_audio_writer import StreamingAudioWriter
-from ..services.temp_manager import TempFileWriter
-from ..services.text_processing import smart_split
-from ..services.text_processing.text_processor import check_pause_budget
+from ..services.text_processing.text_processor import (
+    check_pause_budget,
+    check_speakable,
+)
 from ..services.tts_service import TTSService
 from ..structures import (
     CaptionedSpeechRequest,
     CaptionedSpeechResponse,
     DialogueRequest,
     OpenAISpeechRequest,
-    WordTimestamp,
 )
 from ..structures.custom_responses import JSONStreamingResponse
 from ..structures.text_schemas import (
@@ -69,14 +65,10 @@ async def phonemize_text(request: PhonemeRequest) -> PhonemeResponse:
             lang_code=request.language, repo_id=settings.model_repo_id, model=False
         )
 
-        # Get first result from pipeline (we only need one since we're not chunking)
-        for result in pipeline(request.text):
-            # result.graphemes = original text
-            # result.phonemes = phonemized text
-            # result.tokens = token objects (if available)
-            return PhonemeResponse(phonemes=result.phonemes, tokens=[])
-
-        raise ValueError("Failed to generate phonemes")
+        phonemes = [result.phonemes for result in pipeline(request.text)]
+        if not phonemes:
+            raise ValueError("Failed to generate phonemes")
+        return PhonemeResponse(phonemes=" ".join(phonemes), tokens=[])
     except ValueError as e:
         logger.warning(f"Invalid phoneme request: {str(e)}")
         raise HTTPException(
@@ -107,6 +99,7 @@ async def generate_from_phonemes(
             raise ValueError("Phonemes must be a string")
         if not request.phonemes:
             raise ValueError("Phonemes cannot be empty")
+        voice = await process_and_validate_voices(request.voice, tts_service)
 
         # Create streaming audio writer and normalizer
         writer = StreamingAudioWriter(format="wav", sample_rate=24000, channels=1)
@@ -117,7 +110,7 @@ async def generate_from_phonemes(
                 # Generate audio from phonemes
                 chunk_audio, _ = await tts_service.generate_from_phonemes(
                     phonemes=request.phonemes,  # Pass complete phoneme string
-                    voice=request.voice,
+                    voice=voice,
                     speed=1.0,
                 )
 
@@ -133,16 +126,15 @@ async def generate_from_phonemes(
                     final_bytes = writer.write_chunk(finalize=True)
                     if final_bytes:
                         yield final_bytes
-                        writer.close()
                 else:
                     raise ValueError("Failed to generate audio data")
 
             except Exception as e:
                 logger.error(f"Error in audio generation: {str(e)}")
-                # Clean up writer on error
-                writer.close()
                 # Re-raise the original exception
                 raise
+            finally:
+                writer.close()
 
         return StreamingResponse(
             generate_chunks(),
@@ -241,6 +233,11 @@ async def create_captioned_speech(
         apply_alias_rate(request)
         # checked post-SSML and pre-stream, so an over-budget request 400s before headers
         check_pause_budget(request.input)
+        check_speakable(
+            request.input,
+            request.allow_voice_tags,
+            request.normalization_options,
+        )
 
         # Set content type based on format
         content_type = {
@@ -325,6 +322,7 @@ async def create_captioned_speech(
                         # Ensure temp writer is closed
                         if not temp_writer._finalized:
                             await temp_writer.__aexit__(None, None, None)
+                        await generator.aclose()
                         writer.close()
 
                 # Stream with temp file writing
@@ -368,8 +366,10 @@ async def create_captioned_speech(
 
                 except Exception as e:
                     logger.error(f"Error in single output streaming: {e}")
-                    writer.close()
                     raise
+                finally:
+                    await generator.aclose()
+                    writer.close()
 
             # Standard streaming without download link
             return JSONStreamingResponse(
@@ -493,6 +493,8 @@ async def unload_model(
         return JSONResponse({"status": "unloaded"})
     except HTTPException:
         raise
+    except ModelBusyError as e:
+        raise HTTPException(status_code=409, detail={"error": str(e)})
     except Exception as e:
         logger.error(f"Error unloading model: {e}")
         raise HTTPException(status_code=500, detail={"error": str(e)})
@@ -519,6 +521,8 @@ async def reload_model(
         )
     except HTTPException:
         raise
+    except ModelBusyError as e:
+        raise HTTPException(status_code=409, detail={"error": str(e)})
     except Exception as e:
         logger.error(f"Error reloading model: {e}")
         raise HTTPException(status_code=500, detail={"error": str(e)})

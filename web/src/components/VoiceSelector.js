@@ -2,12 +2,21 @@ import { closeOnOutsidePress } from '../dismiss.js';
 import { parseVoiceMix, suggestCastName } from '../voiceTags.js';
 
 const PINS_KEY = 'kokoro.cast-pins';
+const SORT_KEY = 'kokoro.voice-sort';
 
 function readPins() {
     try {
         return new Set(JSON.parse(localStorage.getItem(PINS_KEY)) || []);
     } catch {
         return new Set();
+    }
+}
+
+function readSortByName() {
+    try {
+        return localStorage.getItem(SORT_KEY) === 'name';
+    } catch {
+        return false;
     }
 }
 
@@ -28,6 +37,7 @@ export class VoiceSelector {
         this.handlers = {};
         this.elements = {
             voiceSearch: document.getElementById('voice-search'),
+            voiceSort: document.getElementById('voice-sort'),
             voiceDropdown: document.getElementById('voice-dropdown'),
             voiceOptions: document.getElementById('voice-options'),
             selectedVoices: document.getElementById('selected-voices'),
@@ -46,6 +56,8 @@ export class VoiceSelector {
         this.pins = readPins();
         this.nameEdited = false;
         this.settleRename = () => {};
+        this.voiceService.alphabetical = readSortByName();
+        this.paintSortButton();
 
         this.setupEventListeners();
         this.setupCastListeners();
@@ -150,6 +162,7 @@ export class VoiceSelector {
         }
 
         this.elements.createTagRow?.addEventListener('keydown', (e) => {
+            if (e.isComposing) return;
             if (e.key === 'Enter' && create && !create.disabled) {
                 e.preventDefault();
                 create.click();
@@ -159,7 +172,7 @@ export class VoiceSelector {
         this.elements.createTagRate?.addEventListener('input', () => this.updateCreateTagButton());
         this.elements.createTagName?.addEventListener('input', (e) => {
             e.target.setCustomValidity('');
-            this.nameEdited = e.target.value !== '';
+            this.nameEdited = true;
             this.updateCreateTagButton();
         });
 
@@ -372,6 +385,7 @@ export class VoiceSelector {
         this.settleRename = () => commit(input.value);
 
         input.addEventListener('keydown', (e) => {
+            if (e.isComposing) return;
             if (e.key === 'Enter') {
                 commit(input.value);
             } else if (e.key === 'Escape') {
@@ -456,10 +470,36 @@ export class VoiceSelector {
             this.elements.voiceDropdown.classList.add('show');
         });
 
+        this.elements.voiceSearch.addEventListener('click', () => {
+            this.elements.voiceDropdown.classList.add('show');
+        });
+
+        this.elements.voiceSearch.addEventListener('keydown', (e) => {
+            if (e.isComposing) return;
+            if (e.key === 'Escape' || e.key === 'Enter') {
+                e.preventDefault();
+                this.elements.voiceDropdown.classList.remove('show');
+            }
+        });
+
+        this.elements.voiceSearch.addEventListener('blur', () => {
+            this.elements.voiceDropdown.classList.remove('show');
+        });
+
         // Voice search
         this.elements.voiceSearch.addEventListener('input', (e) => {
+            this.elements.voiceDropdown.classList.add('show');
             const filteredVoices = this.voiceService.filterVoices(e.target.value);
             this.renderVoiceOptions(filteredVoices);
+        });
+
+        this.elements.voiceSort?.addEventListener('mousedown', (e) => e.preventDefault());
+        this.elements.voiceSort?.addEventListener('click', () => {
+            const alphabetical = !this.voiceService.alphabetical;
+            this.voiceService.setAlphabetical(alphabetical);
+            this.paintSortButton();
+            this.renderVoiceOptions(this.voiceService.filterVoices(this.elements.voiceSearch.value));
+            localStorage.setItem(SORT_KEY, alphabetical ? 'name' : 'grade');
         });
 
         // Voice selection - handle clicks on the entire voice option
@@ -485,7 +525,9 @@ export class VoiceSelector {
             
             // Keep focus on search input
             requestAnimationFrame(() => {
-                this.elements.voiceSearch.focus();
+                if (document.activeElement === document.body) {
+                    this.elements.voiceSearch.focus();
+                }
             });
         });
 
@@ -517,12 +559,23 @@ export class VoiceSelector {
         });
 
         closeOnOutsidePress(
-            [this.elements.selectedVoices, this.elements.voiceSearch, this.elements.voiceDropdown],
+            [this.elements.selectedVoices, this.elements.voiceSearch, this.elements.voiceSort, this.elements.voiceDropdown],
             () => {
                 this.elements.voiceDropdown.classList.remove('show');
                 this.elements.voiceSearch.blur();
             }
         );
+    }
+
+    paintSortButton() {
+        const button = this.elements.voiceSort;
+        if (!button) {
+            return;
+        }
+        const alphabetical = this.voiceService.alphabetical;
+        button.dataset.sort = alphabetical ? 'name' : 'grade';
+        button.title = alphabetical ? 'Sort by grade' : 'Sort A to Z';
+        button.setAttribute('aria-label', alphabetical ? 'Sort voices by grade' : 'Sort voices A to Z');
     }
 
     renderVoiceOptions(voices) {

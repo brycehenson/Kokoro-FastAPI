@@ -1,27 +1,51 @@
 ![FastKoko: Dockerized Kokoro-82M TTS, OpenAI-compatible API](assets/banner.png)
 <br>
 
+> [!NOTE]
+> Nov 18, 2026 re: the HuggingFace takeover of `hexgrad/Kokoro-82M` via [@alonhertz1](https://medium.com/@alonhertz1/one-click-from-180-million-downloads-taking-over-the-hugging-face-account-behind-an-ai-model-ac61c16305b7)
+>
+> <details>
+> <summary><ins>Are FastKoko users affected?</ins>: Nope. It was a security demonstration only. No action is needed.</summary>
+>
+> - Researchers registered a lapsed `hexgrad.com` domain and used it to reset the account password.
+> - They fine-tuned a copy of the weights, changing its spoken oututs. Same size and format, still passed HuggingFace scans
+> - Nothing was uploaded, and the account is currently secure.
+> - The vulnerability they noted: anything pulling the latest weights would have pulled it, a new hash just looks like a new version.
+> </details>
+> <details>
+> <summary><ins>Would FastKoko users have been affected?</ins> Nope, not by this. We hardcode model hash validations. </summary>
+> 
+> - Our released images use a pinned commit on HuggingFace, checked against a hardcoded [sha256 hash](https://github.com/remsky/Kokoro-FastAPI/blob/3c0d616d75ad542a4ff87fa6a3026720888f809a/docker/scripts/download_model.py#L18-L21). 
+> - If you run with `uv` from a fresh clone, or build the image yourself?
+>   - The download step uses the same safeguards
+>   - It skips if verified weights already exist on disk & logs a warning if `config.json` is changed upstream
+>   - If the hash check fails; it falls back to our mirror in the [v0.1.4 release](https://github.com/remsky/Kokoro-FastAPI/releases/tag/v0.1.4).
+>   - If it also fails the hash check; the server simply doesn't start.  
+> - Code references: [download_model.py#L11](https://github.com/remsky/Kokoro-FastAPI/blob/3c0d616d75ad542a4ff87fa6a3026720888f809a/docker/scripts/download_model.py#L11), [#L18-L21](https://github.com/remsky/Kokoro-FastAPI/blob/3c0d616d75ad542a4ff87fa6a3026720888f809a/docker/scripts/download_model.py#L18-L21), [#L119-L120](https://github.com/remsky/Kokoro-FastAPI/blob/3c0d616d75ad542a4ff87fa6a3026720888f809a/docker/scripts/download_model.py#L119-L120), [#L170-L175](https://github.com/remsky/Kokoro-FastAPI/blob/3c0d616d75ad542a4ff87fa6a3026720888f809a/docker/scripts/download_model.py#L170-L175)
+>  
+> PRs or [private reports](https://github.com/remsky/Kokoro-FastAPI/security/advisories/new) are always welcome if a gap is found. 
+> </details>
+
 <a href="https://trendshift.io/repositories/13745?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-13745"><img src="https://trendshift.io/api/badge/repositories/13745" alt="remsky%2FKokoro-FastAPI | Trendshift" width="164" height="36"/></a>
 
-[![Changelog](https://img.shields.io/badge/changelog-white)](./CHANGELOG.md) [![Tests](https://img.shields.io/badge/tests-303-darkgreen)]()
-[![Coverage](https://img.shields.io/badge/coverage-71%25-tan)]()
+[![Changelog](https://img.shields.io/badge/changelog-white)](./CHANGELOG.md)
+[![Coverage](https://codecov.io/gh/remsky/Kokoro-FastAPI/graph/badge.svg)](https://codecov.io/gh/remsky/Kokoro-FastAPI) [![CI](https://github.com/remsky/Kokoro-FastAPI/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/remsky/Kokoro-FastAPI/actions/workflows/ci.yml)
 
 [![Kokoro](https://img.shields.io/badge/kokoro-0.9.4-BB5420)](https://github.com/hexgrad/kokoro)
 [![Misaki](https://img.shields.io/badge/misaki-0.9.4-B8860B)](https://github.com/hexgrad/misaki)
 [![Tested at Model Commit](https://img.shields.io/badge/model-1.0::41e5892-blue)](https://huggingface.co/hexgrad/Kokoro-82M/commit/41e5892b9d8b43e56fc560f892312a328a410973) 
 
-[![Try on Spaces](https://img.shields.io/badge/%F0%9F%A4%97%20Try%20on-Spaces-blue)](https://huggingface.co/spaces/Remsky/FastKoko) [![Downloads](https://img.shields.io/badge/downloads-2.5M%2B-2496ED?logo=docker&logoColor=white)](https://github.com/remsky?tab=packages&repo_name=Kokoro-FastAPI)
+[![Try on Spaces](https://img.shields.io/badge/%F0%9F%A4%97%20Try%20on-Spaces-blue)](https://huggingface.co/spaces/Remsky/FastKoko) [![Pulls](https://img.shields.io/badge/pulls%20per%20month-250K%2B-2496ED?logo=docker&logoColor=white)](https://github.com/remsky?tab=packages&repo_name=Kokoro-FastAPI)
 
 
 Dockerized FastAPI wrapper for [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) text-to-speech model. Generate hours of high quality speech in minutes.
 
-> [!NOTE]
-> Looking for custom voices? Try the new [Inno Voice Clone-Tuner](https://huggingface.co/spaces/Remsky/kokoro-clone-tune-generator)
-
-- OpenAI-compatible Speech endpoint, multi-language support
+- OpenAI-compatible Speech + Realtime (TTS only) endpoints, multi-language support
   - English (US/GB), Spanish, French, Hindi, Italian, Japanese, Brazilian Portuguese, Mandarin Chinese
+- ElevenLabs and Cartesia compatible websockets for voice agents (LiveKit, Pipecat)
+- Custom voicepacks via [Inno Clone-Tuner](https://github.com/remsky/inno-kokoro)
 - Optional integrated WebUI; read-along long-generation
-- Inline multi-speaker generation & voice mixing + aliasing weighted combinations, SSML support
+- Inline multi-speaker generation, weighted voice mixing with short aliases, SSML support
 - Per-word, or per-chunk timestamped caption generation
 - Phoneme endpoints: generate phonemes from text, or generate audio from phonemes
 - Prebuilt multiplatform images
@@ -30,11 +54,27 @@ Dockerized FastAPI wrapper for [Kokoro-82M](https://huggingface.co/hexgrad/Kokor
 - Apple Silicon (MPS) supported when running directly via UV (no image)
 
 
-### Integration Guides
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/remsky/Kokoro-FastAPI) [![Ask CodeWiki](https://img.shields.io/badge/Ask%20CodeWiki-4285F4?logo=googlegemini&logoColor=white)](https://codewiki.google/github.com/remsky/kokoro-fastapi)
+### Integration & Guides 
+[![Ask DeepWiki](https://img.shields.io/badge/Ask%20DeepWiki-1f6feb)](https://deepwiki.com/remsky/Kokoro-FastAPI) [![Ask CodeWiki](https://img.shields.io/badge/Ask%20CodeWiki-4285F4?logo=googlegemini&logoColor=white)](https://codewiki.google/github.com/remsky/kokoro-fastapi)
 
  [![Helm Chart](https://img.shields.io/badge/Helm%20Chart-black?style=flat&logo=helm&logoColor=white)](docs/deployment/kubernetes.md) [![DigitalOcean](https://img.shields.io/badge/DigitalOcean-black?style=flat&logo=digitalocean&logoColor=white)](docs/deployment/digitalocean.md) [![SillyTavern](https://img.shields.io/badge/SillyTavern-black?style=flat&color=red)](docs/integrations/sillytavern.md)
 [![OpenWebUI](https://img.shields.io/badge/OpenWebUI-black?style=flat&color=white)](docs/integrations/openwebui.md)
+
+<details>
+<summary>🌐Community projects that enable Kokoro-FastAPI as a backend</summary>
+
+- Home Assistant
+  - [wyoming_openai](https://github.com/roryeckel/wyoming_openai), [openai_tts](https://github.com/sfortis/openai_tts), [Kokoro-TTS](https://github.com/beecho01/Kokoro-TTS), [Kokoro-FastAPI App](https://github.com/YaannnTech/HA-Apps/tree/main/kokoro_fastapi)
+- App stores and templates
+  - [Umbrel](https://github.com/getumbrel/umbrel-apps/tree/master/kokoro), [Unraid Apps](https://github.com/nwithan8/unraid_templates), [GPUStack](https://github.com/gpustack/gpustack), [jetson-containers](https://github.com/dusty-nv/jetson-containers/tree/master/packages/speech/kokoro-tts)
+- Readers and audiobooks
+  - [openreader](https://github.com/richardr1126/openreader), [epub_to_audiobook](https://github.com/p0n1/epub_to_audiobook), [audiobook-creator](https://github.com/prakharsr/audiobook-creator), [Zotero-OpenReader](https://github.com/xujialiu/Zotero-OpenReader)
+- Assistants and agents
+  - [xiaozhi-esp32-server](https://github.com/xinnan-tech/xiaozhi-esp32-server), [call-me](https://github.com/ZeframLou/call-me), [agent-cli](https://github.com/basnijholt/agent-cli), [voice-chat-ai](https://github.com/bigsk1/voice-chat-ai)
+- Browser
+  - [kokoro-extension](https://github.com/Fooftilly/kokoro-extension), [customtts](https://github.com/BassGaming/customtts)
+
+</details>
 
 ## Get Started
 
@@ -223,6 +263,83 @@ python examples/assorted_checks/test_voices/test_all_voices.py # Test all availa
 </details>
 
 <details>
+<summary>OpenAI-Compatible Realtime (TTS only)</summary>
+
+For Realtime TTS clients (wyoming_openai `TTS_REALTIME_MODELS` etc). Voice names map the same as on the Speech endpoint.
+
+```python
+import asyncio
+import base64
+import wave
+
+from openai import AsyncOpenAI
+
+
+async def main():
+    client = AsyncOpenAI(api_key="x", base_url="http://localhost:8880/v1")
+    audio = bytearray()
+    async with client.realtime.connect(model="kokoro") as conn:
+        await conn.session.update(session={"type": "realtime", "audio": {"output": {"voice": "af_heart"}}})
+        await conn.response.create(response={"conversation": "none", "input": [
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Hello there."}]}
+        ]})
+        async for event in conn:
+            if event.type == "response.output_audio.delta":
+                audio += base64.b64decode(event.delta)
+            elif event.type == "response.done":
+                break
+
+    with wave.open("output.wav", "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(24000)
+        f.writeframes(audio)
+
+
+asyncio.run(main())
+```
+
+- Text is read as written, `instructions` are ignored
+- Speech endpoint fields go in `session.update` or `response.create`:
+  - `voice_aliases`
+  - `lang_code`
+  - `volume_multiplier`
+  - `normalization_options`
+- Audio: PCM at 24000 Hz only
+- `response.cancel` stops a response. Audio input and conversation events get an `error` back
+- OpenAI SDK 2.x forces `wss://`, and requires you pass `websocket_base_url="ws://localhost:8880/v1"`
+</details>
+
+<details>
+<summary>ElevenLabs / Cartesia-Compatible Websockets (Voice Agents)</summary>
+
+ElevenLabs (`multi-stream-input`) and Cartesia (`/tts/websocket`) compatible websockets, so voice agent frameworks can use their existing plugins. Voice ids are Kokoro voice names, API keys are ignored unless `API_KEYS` is set.
+
+```python
+# LiveKit Agents
+from livekit.plugins import cartesia, elevenlabs
+tts = elevenlabs.TTS(base_url="http://localhost:8880/v1", api_key="x", voice_id="af_heart")
+tts = cartesia.TTS(base_url="http://localhost:8880", api_key="x", voice="am_michael")
+
+# Pipecat
+from pipecat.services.cartesia.tts import CartesiaTTSService
+from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
+tts = ElevenLabsTTSService(url="ws://localhost:8880", api_key="x", voice_id="af_heart")
+tts = CartesiaTTSService(url="ws://localhost:8880/tts/websocket", api_key="x", voice_id="am_michael")
+```
+
+- Audio: PCM at 8000 to 48000 Hz, plus MP3 on the ElevenLabs route
+- Word timestamps where Kokoro has them (English, espeak languages)
+- Cartesia `cancel` stops generation for that context. ElevenLabs `close_context` finishes what was already sent
+- Speech endpoint fields go on the message that opens a context (voice tags are not supported):
+  - `voice_aliases`
+  - `lang_code`
+  - `volume_multiplier`
+  - `normalization_options`
+- `ENABLE_WEBSOCKET_TTS=false` turns these and the Realtime route off
+</details>
+
+<details>
 <summary>Streaming Support</summary>
 
 ```python
@@ -365,9 +482,9 @@ response = requests.post(
 <summary>Voice Aliases</summary>
 
 Weighted mixes can get long fast. `voice_aliases` maps a short name per request, for both the `voice` field and `[voice:...]` tags:
-- Aliases prefer to match case-insensitively (keep lowercase to avoid inconsistencies). 
+- Names match case-insensitively, but an exact match wins. Keep them lowercase to avoid surprises.
 - An alias pointing at a nonexistent voice returns a 400.
-- The web UI's cast exports in the same format e.g. `{"voice_aliases": {...}}`; interchangeable for API calls.
+- The web UI's cast exports as `{"voice_aliases": {...}}`, which can be sent as-is in API calls.
 
 
 ```python
@@ -385,20 +502,48 @@ client.audio.speech.create(
 )
 ```
 
-or
+</details>
 
-```bash
-curl -X POST http://localhost:8880/v1/audio/speech \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "kokoro",
-    "voice": "narrator",
-    "input": "[voice:narrator] Once upon a time. [voice:villain] Never!",
-    "allow_voice_tags": true,
-    "voice_aliases": {"narrator": "af_bella(2)+af_sky", "villain": "am_michael"},
-    "response_format": "mp3"
-  }' --output aliased.mp3
+<details>
+<summary>Voice Tuning (reference clip) 🧪</summary>
+
+`POST /dev/tune` takes a 3 to 30 s clip of one English speaker and returns speech in a voice tuned toward it, via [inno-kokoro](https://github.com/remsky/inno-kokoro). It is a tuner, not a cloner. Expect a similar voice, not a match. Only tune voices you have permission to use.
+
+Off by default. `ENABLE_INNO_TUNER=true` enables the route and a Tune tab in the web player.
+
+```python
+import json
+import requests
+
+url = "http://localhost:8880/dev/tune"
+
+# Speak text in the tuned voice
+with open("ref.wav", "rb") as ref:
+    response = requests.post(
+        url,
+        files={"audio": ref},
+        data={"request": json.dumps({"input": "Hello there."})},
+    )
+with open("out.mp3", "wb") as f:
+    f.write(response.content)
+
+# Download the tuned voice pack
+with open("ref.wav", "rb") as ref:
+    response = requests.post(url, files={"audio": ref}, data={"return_voice_pack": "true"})
+with open("ref.pt", "wb") as f:
+    f.write(response.content)
+
+# Save it on the server as am_ref_tuned
+with open("ref.wav", "rb") as ref:
+    response = requests.post(url, files={"audio": ref}, data={"save_voice": "am_ref"})
+print(response.json())  # {"voice": "am_ref_tuned"}
 ```
+
+- `request` is the `/v1/audio/speech` body without `voice`
+- `save_voice` keeps the pack in `VOICES_DIR` as `<name>_tuned`, usable like any other voice. Off unless `ALLOW_LOCAL_VOICE_SAVING=true`. Without it, the pack is deleted after the response
+- Saved names use the usual prefix (`am_`, `bf_`, `ax_`, etc.). Bundled tuned voices end in `_inno`
+- Optional: `prosody_head` (default on), `fmax` pitch ceiling in Hz (default auto)
+- Full reference in [docs/inno-tune.md](docs/inno-tune.md)
 
 </details>
 
@@ -432,19 +577,24 @@ client.audio.speech.create(
 )
 ```
 
-`POST /dev/dialogue` uses structured turns, and allows `pause_between_turns` to be controlled by param. 
+`POST /dev/dialogue` takes structured turns instead of tags, with an optional `pause_between_turns` in seconds.
 
-```bash
-curl -X POST http://localhost:8880/dev/dialogue \
-  -H "Content-Type: application/json" \
-  -d '{
-    "turns": [
-      {"voice": "af_bella", "text": "Did the multi speaker support land?"},
-      {"voice": "am_michael", "text": "It did. Turns switch voices inline."}
-    ],
-    "pause_between_turns": 0.4,
-    "response_format": "mp3"
-  }' --output dialogue.mp3
+```python
+import requests
+
+response = requests.post(
+    "http://localhost:8880/dev/dialogue",
+    json={
+        "turns": [
+            {"voice": "af_bella", "text": "Did the multi speaker support land?"},
+            {"voice": "am_michael", "text": "It did. Turns switch voices inline."},
+        ],
+        "pause_between_turns": 0.4,
+        "response_format": "mp3",
+    },
+)
+with open("dialogue.mp3", "wb") as f:
+    f.write(response.content)
 ```
 
 Notes:
@@ -458,7 +608,7 @@ Notes:
   <img src="assets/gpu_dialogue_text_length.png" width="45%" alt="Throughput at two voice change rates as the generation grows" style="border: 2px solid #333; padding: 10px;">
 </div>
 
-Number of voices has minimal impact on generation speed. For continuous swaps though, if each speaker gets less than about 2 sentences, chunking requirements slow generation down. Still a flat cost, not compounding as the text grows. Regenerate with `examples/assorted_checks/test_dialogue/`.
+The number of voices has little impact on generation speed. Turns shorter than about 2 sentences do slow it down, from extra chunking. The cost is flat and does not grow with text length. Regenerate with `examples/assorted_checks/test_dialogue/`.
 </details>
 
 ### Text Control
@@ -472,12 +622,12 @@ Four tokens can be embedded in the `input` text and are parsed server-side (API,
 - **Pronunciation**: `[Worcester](/wˈʊstər/)` speaks the IPA between the slashes instead of the word. English only; use `/dev/phonemize` to find the IPA.
 - **Voice**: `[voice:am_michael]` switches speaker for everything that follows.
   - Requires `allow_voice_tags: true` per request, and `ENABLE_VOICE_TAGS` server-side (on by default). Otherwise the tag is spoken as written.
-  - Accepts the same combine syntax as the `voice` parameter (`[voice:af_bella(2)+af_sky]`), 
-  - Short names/aliases can be defined in `voice_aliases`, 
+  - Accepts the same combine syntax as the `voice` parameter (`[voice:af_bella(2)+af_sky]`).
+  - Short names/aliases can be defined in `voice_aliases`.
   - Unknown values return a 400.
 - **Rate**: `[rate:1.5]` scales the speaking voice's pace until the next rate tag or voice change; `[rate:1.0]` reverts. Applies on top of the request `speed`, clamped to 0.25-4.0. Same gating as voice tags.
   - A voice alias can carry a natural pace: `{"grandpa": {"voice": "am_michael", "rate": 0.8}}` applies that rate whenever the alias speaks, as the `voice` parameter or in tags. Useful for voices that read fast or slow, and for named presets over one voice (`narrator_fast`, `narrator_slow`).
-  - Rate belongs to the voice speaking it. A `[rate:]` tag scales the speaker's calibrated pace rather than replacing it, so an alias throttled to `0.8` stays proportionally slower under `[rate:1.1]`. Every `[voice:...]` tag resets to the new voice's own rate, so a calibrated speaker cannot drag its pace onto the next one. Use `speed` for a pace over the whole request.
+  - Rate belongs to the voice speaking it. A `[rate:]` tag scales the speaker's own pace instead of replacing it, so an alias set to `0.8` stays slower under `[rate:1.1]`. Each `[voice:...]` tag resets to the new voice's own rate. Use `speed` to set the pace for the whole request.
 
 ```text
 The city of [Worcester](/wˈʊstər/) is easy. [pause:1s] See?
@@ -485,7 +635,7 @@ The city of [Worcester](/wˈʊstər/) is easy. [pause:1s] See?
 </details>
 
 <details>
-<summary>SSML Input (experimental)</summary>
+<summary>SSML Input 🧪</summary>
 
 Send `ssml: true` with `allow_voice_tags: true` on `/v1/audio/speech` or `/dev/captioned_speech` to translate and speak in one call. Both flags are needed, since the translation emits `[voice:]` and `[rate:]` spans that would otherwise be read aloud; `ssml` without them is a 400.
 
@@ -513,10 +663,12 @@ Send `ssml: true` with `allow_voice_tags: true` on `/v1/audio/speech` or `/dev/c
 - Prefixed names (`google:style`, `mstts:express-as`, `amazon:effect`) need their `xmlns:` on `<speak>`, vendor docs often omit it
 - `GET /dev/ssml` serves these tables as data, read off the translator itself
 
-```bash
-curl -s http://localhost:8880/dev/ssml -H "Content-Type: application/json" \
-  -d '{"text": "<speak>The city of <phoneme alphabet=\"ipa\" ph=\"wˈʊstər\">Worcester</phoneme> is easy.<break time=\"1s\"/>See?</speak>"}'
-# {"text": "The city of [Worcester](/wˈʊstər/) is easy. [pause:1.0s] See?"}
+```python
+import requests
+
+ssml = '<speak>The city of <phoneme alphabet="ipa" ph="wˈʊstər">Worcester</phoneme> is easy.<break time="1s"/>See?</speak>'
+response = requests.post("http://localhost:8880/dev/ssml", json={"text": ssml})
+print(response.json())  # {"text": "The city of [Worcester](/wˈʊstər/) is easy. [pause:1.0s] See?"}
 ```
 </details>
 
@@ -699,7 +851,7 @@ Key Performance Metrics:
 
 ### Model Unload / VRAM Reclaim
 
-`POST /dev/unload` frees the model from VRAM and reloads lazily on the next request. Reclaim scales with load (the activation pool, not just weights) but plateaus: chunks cap at 450 tokens. Long-form = ~30 paragraphs. Same setup as above.
+`POST /dev/unload` frees the model from VRAM and reloads lazily on the next request. The memory freed grows with load (the activation pool, not just weights), but levels off because chunks cap at 450 tokens. The long-form workload is ~30 paragraphs. Same setup as above.
 
 <p align="center">
   <img src="assets/gpu_model_unload_short.png" width="45%" alt="Short workload" style="border: 2px solid #333; padding: 10px; margin-right: 1%;">
@@ -758,6 +910,27 @@ Every setting is an environment variable, or a line in a `.env` file at the proj
 </details>
 
 <details>
+<summary>API Keys</summary>
+
+Off by default. Set `API_KEYS` to a JSON list and API routes answer `401 Unauthorized` without one of the keys.
+
+```bash
+docker run --env 'API_KEYS=["key-one","key-two"]' -p 8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest
+```
+
+Clients send it as their usual `api_key`, in the header they already use (`Authorization: Bearer` for OpenAI, `xi-api-key` for ElevenLabs, `X-API-Key` for Cartesia):
+
+```python
+client = OpenAI(base_url="http://localhost:8880/v1", api_key="key-one")
+```
+
+`/health`, `/v1/test` and `/docs` stay open. `/web` does too for now, but the player won't load voices or generate audio.
+
+This is a basic shared-key check, not a full auth layer (no rate limiting, scoped keys etc). Keys are sent in plain text over HTTP, so if it's reachable over a network, put it behind a reverse proxy with HTTPS.
+
+</details>
+
+<details>
 <summary>Debug Endpoints</summary>
 
 System state and resource usage, for debugging exhaustion or performance issues. The `/debug/*` routes expose host and process internals, so they are off by default; set `ENABLE_DEBUG_ENDPOINTS=true` to enable.
@@ -766,9 +939,9 @@ System state and resource usage, for debugging exhaustion or performance issues.
 - `/debug/storage` - Disk usage per mounted partition
 - `/debug/system` - Get system information (CPU, memory, GPU)
 - `/dev/model` - Get model load state and auto-unload timing. Off by default; set `ALLOW_DEV_UNLOAD=true` to enable
-- `POST /dev/unload` - Release model from VRAM; reloads lazily on next request. Off by default; set `ALLOW_DEV_UNLOAD=true` to enable
+- `POST /dev/unload` - Release model from VRAM; reloads lazily on next request. Off by default; set `ALLOW_DEV_UNLOAD=true` to enable. Returns 409 while speech is generating
 - `POST /dev/warm` - Move a CPU-cached model back to the device, or load it from disk if unloaded. Off by default; set `ALLOW_DEV_UNLOAD=true` to enable
-- `POST /dev/reload` - Destroy backend state and load the model again. Off by default; set `ALLOW_DEV_UNLOAD=true` to enable
+- `POST /dev/reload` - Destroy backend state and load the model again. Off by default; set `ALLOW_DEV_UNLOAD=true` to enable. Returns 409 while speech is generating
 
 Stability: the `/v1/*` OpenAI-compatible routes are the stable API. `/dev/*` and `/debug/*` are operational helpers, and may change or move behind flags between minor releases.
 </details>
@@ -784,7 +957,7 @@ Global API [loguru logging level](https://loguru.readthedocs.io/en/stable/api/lo
 <details>
 <summary>Missing words & Missing some timestamps</summary>
 
-The API normalizes input text, which can incorrectly remove or change some phrases. Disable it with `"normalization_options":{"normalize": false}` in the request json:
+The API normalizes input text, which can incorrectly remove or change some phrases. Disable it with `"normalization_options":{"normalize": false}` in the request json, the full field list is in [Text normalization](docs/configuration.md#text-normalization):
 ```python
 import requests
 
@@ -842,7 +1015,7 @@ WAV responses use a streaming-sentinel (`0xFFFFFFFF`) for the size fields in the
 
 Note: This is a *development* focused project at its core.
 
-If you run into trouble, you may have to roll back a version on the release tags if something comes up, or build up from source and/or troubleshoot + submit a PR.
+If something breaks, roll back to an earlier release tag, or build from source and submit a PR.
 
 Free and open source is a community effort, and there's only really so many hours in a day. If you'd like to support the work, feel free to open a PR, buy me a coffee, or report any bugs/features/etc you find during use.
 
